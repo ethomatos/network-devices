@@ -73,7 +73,7 @@ This is the scaffold sample. Nothing calls it, so the upload leaves it out. It c
 
 ## Things to know
 
-- **Credentials.** The dev server uses the keys in the shell. For the Demo org, run `dduse se-demo` before `npm run dev`. The application key needs **Actions API Access** for the backend and **Apps** to upload.
+- **Credentials.** The dev server uses the API and application keys in the shell, so load the keys for the org you want before running `npm run dev`. The application key needs **Actions API Access** for the backend and **Apps** to upload.
 - **Dashboard control can only be tested once the app is embedded.** In local dev there is no dashboard, so all filters are local.
 - **The device table pages through results,** 25 rows per page by default, with a selector to change it.
 - **React warnings in the browser console** about `element.ref` and `UNSAFE_componentWillMount` come from inside DRUIDS components, not from this app's code.
