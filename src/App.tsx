@@ -11,37 +11,108 @@ import { Text } from '@datadog/druids/typography/Text';
 
 import { InterfacesPanel } from './InterfacesPanel';
 import { getFilterOptions, getNetworkDevices, type DeviceSummary } from './networkDevices.backend';
-import { deviceStatusLevel } from './status';
+import { deviceStatusLevel, isHealthy, type HealthFilter } from './status';
+import { SummaryTiles } from './SummaryTiles';
 import { useDeviceFilters } from './useDeviceFilters';
 
 type Option = { label: string; value: string };
 
 const ALL_OPTION: Option = { label: 'All', value: '' };
 
+const HEALTH_OPTIONS: Option[] = [
+    ALL_OPTION,
+    { label: 'Healthy', value: 'healthy' },
+    { label: 'Needs attention', value: 'attention' },
+];
+
 function toOptions(values: string[]): Option[] {
     return [ALL_OPTION, ...values.map((value) => ({ label: value, value }))];
 }
 
-function describeFilter(values: string[]): string {
+function describeValues(values: string[]): string {
     return values.length === 0 ? 'all' : values.join(', ');
 }
 
+type FilterSelectProps = {
+    label: string;
+    options: Option[];
+    value: string;
+    onChange: (value: string | null) => void;
+    lockedNote?: string;
+};
+
+function FilterSelect({ label, options, value, onChange, lockedNote }: FilterSelectProps) {
+    return (
+        <>
+            <Text as="p" size="sm" weight="bold" marginBottom="xs">
+                {label}
+            </Text>
+            <Select
+                label={label}
+                isFullWidth
+                disabled={lockedNote !== undefined}
+                options={options}
+                value={value}
+                onChange={(option: Option) => onChange(option.value || null)}
+            />
+            {lockedNote && (
+                <Text as="p" size="xs" variant="secondary" marginTop="xxs">
+                    {lockedNote}
+                </Text>
+            )}
+        </>
+    );
+}
+
 function App() {
-    const { source, filters, setVendor, setDeviceType } = useDeviceFilters();
+    const {
+        isEmbedded,
+        isPending,
+        filters,
+        vendorFromDashboard,
+        deviceTypeFromDashboard,
+        setVendor,
+        setDeviceType,
+    } = useDeviceFilters();
+    const [health, setHealth] = useState<HealthFilter | null>(null);
+    const [location, setLocation] = useState<string | null>(null);
+    const [search, setSearch] = useState('');
     const [selectedDevice, setSelectedDevice] = useState<DeviceSummary | null>(null);
 
     const devicesQuery = useQuery({
         queryKey: ['devices', filters.vendors, filters.deviceTypes],
         queryFn: () => getNetworkDevices(filters),
-        enabled: source !== 'pending',
+        enabled: !isPending,
     });
 
     const optionsQuery = useQuery({
         queryKey: ['filterOptions'],
         queryFn: () => getFilterOptions(),
-        enabled: source === 'local',
+        enabled: !isPending && !(vendorFromDashboard && deviceTypeFromDashboard),
         staleTime: 5 * 60 * 1000,
     });
+
+    const loadedDevices = useMemo(() => devicesQuery.data?.devices ?? [], [devicesQuery.data]);
+
+    // Health, location and search filter the loaded devices in the browser,
+    // so the summary tiles and the table always show the same devices.
+    // Vendor and type are applied by the backend.
+    const devices = useMemo(() => {
+        const term = search.trim().toLowerCase();
+        return loadedDevices.filter(
+            (device) =>
+                (health === null || (health === 'healthy') === isHealthy(device)) &&
+                (location === null || device.location === location) &&
+                (term === '' ||
+                    [device.name, device.ipAddress, device.vendor, device.deviceType, device.location, device.model]
+                        .some((field) => field.toLowerCase().includes(term))),
+        );
+    }, [loadedDevices, health, location, search]);
+
+    const locations = useMemo(
+        () => [...new Set(loadedDevices.map((device) => device.location).filter(Boolean))].sort(),
+        [loadedDevices],
+    );
 
     const columns = useMemo<TableColumn<DeviceSummary>[]>(
         () => [
@@ -58,9 +129,6 @@ function App() {
                     />
                 ),
             },
-            { Header: 'Vendor', accessor: 'vendor' },
-            { Header: 'Type', accessor: 'deviceType' },
-            { Header: 'IP address', accessor: 'ipAddress' },
             {
                 Header: 'Status',
                 id: 'status',
@@ -71,6 +139,11 @@ function App() {
                     </StatusPill>
                 ),
             },
+            { Header: 'Vendor', accessor: 'vendor' },
+            { Header: 'Type', accessor: 'deviceType' },
+            { Header: 'IP address', accessor: 'ipAddress' },
+            { Header: 'Location', accessor: 'location' },
+            { Header: 'Model', accessor: 'model' },
             {
                 Header: 'Up',
                 id: 'up',
@@ -102,89 +175,93 @@ function App() {
         [],
     );
 
-    const devices = useMemo(() => devicesQuery.data?.devices ?? [], [devicesQuery.data]);
-
-    const totals = useMemo(
-        () =>
-            devices.reduce(
-                (sum, device) => ({
-                    up: sum.up + device.interfaces.up,
-                    down: sum.down + device.interfaces.down,
-                    warning: sum.warning + device.interfaces.warning,
-                }),
-                { up: 0, down: 0, warning: 0 },
-            ),
-        [devices],
-    );
-
-    let summaryText: string;
-    if (source === 'pending' || devicesQuery.isLoading) {
-        summaryText = 'Loading network devices…';
-    } else if (devicesQuery.isError) {
-        summaryText = 'Device count unavailable.';
-    } else {
-        const total = devicesQuery.data?.totalMatching ?? devices.length;
-        const shown = total > devices.length ? `, showing the first ${devices.length}` : '';
-        summaryText = `${total} ${total === 1 ? 'device' : 'devices'}${shown}. Interfaces: ${totals.up} up, ${totals.down} down, ${totals.warning} warning.`;
-    }
-
-    const vendorValue = filters.vendors[0] ?? '';
-    const deviceTypeValue = filters.deviceTypes[0] ?? '';
+    const isLoading = isPending || devicesQuery.isLoading;
+    const total = devicesQuery.data?.totalMatching ?? 0;
+    const isTruncated = !isLoading && total > loadedDevices.length;
 
     return (
-        <Spacing as="main" padding="lg">
+        <Spacing as="main" padding={isEmbedded ? 'md' : 'lg'}>
             <Grid columns={1} gap="lg" isFullWidth>
-                <GridItem>
-                    <Text as="h1" size="xl" weight="bold" marginBottom="sm">
-                        Network Devices
-                    </Text>
-                    <Text as="p" size="md" variant="secondary" marginBottom="sm">
-                        {source === 'dashboard'
-                            ? `Filtered by the dashboard. Vendor: ${describeFilter(filters.vendors)}. Type: ${describeFilter(filters.deviceTypes)}.`
-                            : 'Not embedded in a dashboard, so use the filters below.'}
-                    </Text>
-                    <Text as="p" size="lg" weight="bold">
-                        {summaryText}
-                    </Text>
-                </GridItem>
-                {source === 'local' && (
+                {!isEmbedded && (
                     <GridItem>
-                        <Grid columns={2} gap="md">
-                            <GridItem>
-                                <Text as="p" size="sm" weight="bold" marginBottom="xs">
-                                    Vendor
-                                </Text>
-                                <Select
-                                    label="Vendor"
-                                    isFullWidth
-                                    options={toOptions(optionsQuery.data?.vendors ?? [])}
-                                    value={vendorValue}
-                                    onChange={(option: Option) => setVendor(option.value || null)}
-                                />
-                            </GridItem>
-                            <GridItem>
-                                <Text as="p" size="sm" weight="bold" marginBottom="xs">
-                                    Device type
-                                </Text>
-                                <Select
-                                    label="Device type"
-                                    isFullWidth
-                                    options={toOptions(optionsQuery.data?.deviceTypes ?? [])}
-                                    value={deviceTypeValue}
-                                    onChange={(option: Option) => setDeviceType(option.value || null)}
-                                />
-                            </GridItem>
-                        </Grid>
+                        <Text as="h1" size="xl" weight="bold">
+                            Network Devices
+                        </Text>
                     </GridItem>
                 )}
+                <GridItem>
+                    <SummaryTiles devices={devices} isLoading={isLoading} />
+                    {isTruncated && (
+                        <Text as="p" size="sm" variant="secondary" marginTop="xs">
+                            {`${total} devices match. Showing the first ${loadedDevices.length}.`}
+                        </Text>
+                    )}
+                </GridItem>
+                <GridItem>
+                    <Grid columns={4} gap="md">
+                        <GridItem>
+                            <FilterSelect
+                                label="Vendor"
+                                options={
+                                    vendorFromDashboard
+                                        ? [{ label: describeValues(filters.vendors), value: '' }]
+                                        : toOptions(optionsQuery.data?.vendors ?? [])
+                                }
+                                value={vendorFromDashboard ? '' : (filters.vendors[0] ?? '')}
+                                onChange={setVendor}
+                                lockedNote={vendorFromDashboard ? 'Set by the dashboard' : undefined}
+                            />
+                        </GridItem>
+                        <GridItem>
+                            <FilterSelect
+                                label="Device type"
+                                options={
+                                    deviceTypeFromDashboard
+                                        ? [{ label: describeValues(filters.deviceTypes), value: '' }]
+                                        : toOptions(optionsQuery.data?.deviceTypes ?? [])
+                                }
+                                value={deviceTypeFromDashboard ? '' : (filters.deviceTypes[0] ?? '')}
+                                onChange={setDeviceType}
+                                lockedNote={deviceTypeFromDashboard ? 'Set by the dashboard' : undefined}
+                            />
+                        </GridItem>
+                        <GridItem>
+                            <FilterSelect
+                                label="Health"
+                                options={HEALTH_OPTIONS}
+                                value={health ?? ''}
+                                onChange={(value) => setHealth(value as HealthFilter | null)}
+                            />
+                        </GridItem>
+                        <GridItem>
+                            <FilterSelect
+                                label="Location"
+                                options={toOptions(locations)}
+                                value={location ?? ''}
+                                onChange={setLocation}
+                            />
+                        </GridItem>
+                    </Grid>
+                </GridItem>
                 <GridItem>
                     <Table
                         data={devices}
                         columns={columns}
-                        isLoading={source === 'pending' || devicesQuery.isLoading}
+                        isLoading={isLoading}
+                        globalFilter={{
+                            isEnabled: true,
+                            isManual: true,
+                            value: search,
+                            onChange: setSearch,
+                            placeholder: 'Search devices, IPs, models',
+                        }}
+                        summary
+                        menu
+                        hiddenColumns={{ isEnabled: true, initialValue: [] }}
+                        pagination={{ pageSize: 25, hasPageSizeSelector: true }}
                         emptyState={{
                             title: 'No devices found',
-                            subtitle: 'No network devices match this vendor and type.',
+                            subtitle: 'No network devices match these filters.',
                         }}
                         errorState={{
                             isShown: devicesQuery.isError,

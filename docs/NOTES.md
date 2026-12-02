@@ -6,7 +6,11 @@ These notes explain what each file does and why, in plain words. The app builds 
 
 The app lists Network Device Monitoring (NDM) devices with their vendor, type, IP address, status, and how many interfaces are up, down, or in warning. Clicking a device opens a side panel with that device's interfaces and their status.
 
-A dashboard controls which devices appear. When the app is embedded in a dashboard, it reads the dashboard's template variables for vendor and device type. When it runs on its own, for example in local dev, it shows its own Vendor and Device type filters.
+Four summary tiles sit above the table: Devices, Healthy, Needs attention, and Interfaces down. A device is healthy when its status is ok and none of its interfaces are down or in warning. The tiles always count exactly the devices the table shows, after every filter and the search.
+
+A dashboard can control the vendor and device type. When the dashboard has a template variable for one of them, the matching filter shows the dashboard's value, is locked, and says "Set by the dashboard". When the dashboard has no such variable, or the app runs on its own, the filter stays usable. The Health and Location filters and the search box are always local.
+
+The table shows "Showing 1 to 25 of N", has a search box that matches name, IP, vendor, type, location, and model, a gear menu for showing and hiding columns, sortable headers, and a page size selector.
 
 ## Dashboard setup
 
@@ -33,11 +37,15 @@ Every value from the page or the dashboard is checked against a strict pattern b
 
 ### `src/useDeviceFilters.ts`
 
-This hook decides where the filters come from. It calls `useDatadogAppInput(datadogDashboard)`. That input has four states: `pending` while it connects, `ready` when a dashboard provides template variables, and `unavailable` or `failed` when there is no dashboard. When it is `ready`, the hook uses the dashboard's values. Otherwise it uses the local filters.
+This hook decides where the vendor and type filters come from. It calls `useDatadogAppInput(datadogDashboard)`. That input has four states: `pending` while it connects, `ready` when the app is embedded in a dashboard, and `unavailable` or `failed` when there is no dashboard. Each filter is decided on its own: if the dashboard has a matching variable, its value wins and the filter is locked. Otherwise the local choice is used.
 
 ### `src/App.tsx`
 
-This is the page. It shows a summary line with the device count and interface totals, the local filters when there is no dashboard, and the device table. The device name is a button that opens the side panel. React Query caches each filter combination, so switching back to an earlier filter is instant.
+This is the page. Vendor and type go to the backend. Health, location, and search filter the loaded devices in the browser, in one place, and that one list feeds both the tiles and the table. The table's search box runs in manual mode: it reports what was typed and the app does the filtering, so the tiles stay in sync. The large title is hidden when embedded, because the dashboard widget already has a title. The device name is a button that opens the side panel. React Query caches each vendor and type combination, so switching back to an earlier one is instant.
+
+### `src/SummaryTiles.tsx`
+
+This draws the four tiles with DRUIDS `CalloutValue`. Healthy is green. Needs attention and Interfaces down turn red when above zero.
 
 ### `src/InterfacesPanel.tsx`
 
@@ -45,7 +53,7 @@ This is the side panel. It loads interfaces only for the device that was clicked
 
 ### `src/status.ts`
 
-This maps statuses to DRUIDS colors. Interfaces that are up are green, warning is orange, and down is red. Devices that are ok are green and unreachable devices are red.
+This holds the rule for healthy versus needs attention, and maps statuses to DRUIDS colors. Interfaces that are up are green, warning is orange, and down is red. Devices that are ok are green and unreachable devices are red.
 
 ### `src/getGreeting.backend.ts`
 
@@ -54,6 +62,6 @@ This is the scaffold sample. Nothing calls it, so the upload leaves it out. It c
 ## Things to know
 
 - **Credentials.** The dev server uses the keys in the shell. For the Demo org, run `dduse se-demo` before `npm run dev`. The application key needs **Actions API Access** for the backend and **Apps** to upload.
-- **Dashboard control can only be tested once the app is embedded.** In local dev there is no dashboard, so the app always shows its own filters.
-- **The device table pages through results.** DRUIDS `Table` shows 10 rows per page by default.
+- **Dashboard control can only be tested once the app is embedded.** In local dev there is no dashboard, so all filters are local.
+- **The device table pages through results,** 25 rows per page by default, with a selector to change it.
 - **React warnings in the browser console** about `element.ref` and `UNSAFE_componentWillMount` come from inside DRUIDS components, not from this app's code.
