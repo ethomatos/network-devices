@@ -1,0 +1,7 @@
+{
+  "$schema": "https://unpkg.com/@datadog/create-apps/dist/datadog-app.config.schema.json",
+  "datadogSite": "datadoghq.com",
+  "id": "02a0a1f9-19cc-467f-8866-b797f77bd659",
+  "name": "Network Devices",
+  "tags": []
+}
