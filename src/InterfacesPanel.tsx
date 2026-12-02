@@ -7,6 +7,8 @@ import { Table, type CellProps, type TableColumn } from '@datadog/druids/table/T
 import { Text } from '@datadog/druids/typography/Text';
 
 import { getDeviceInterfaces, type DeviceSummary, type InterfaceSummary } from './networkDevices.backend';
+import { PieChart } from './PieChart';
+import { buildStatusSlices, useChartTheme } from './pieSlices';
 import { interfaceStatusLevel } from './status';
 
 type InterfacesPanelProps = {
@@ -51,6 +53,11 @@ export function InterfacesPanel({ device, onClose }: InterfacesPanelProps) {
     );
 
     const interfaces = useMemo(() => data ?? [], [data]);
+    const theme = useChartTheme();
+    const statusSlices = useMemo(
+        () => buildStatusSlices(interfaces.map((item) => item.status), theme),
+        [interfaces, theme],
+    );
 
     return (
         <SidePanel isOpen={device !== null} isPortalized onClose={onClose} width="640px">
@@ -63,6 +70,11 @@ export function InterfacesPanel({ device, onClose }: InterfacesPanelProps) {
                         .filter(Boolean)
                         .join(' | ')}
                 </Text>
+                {!isLoading && !isError && interfaces.length > 0 && (
+                    <Spacing as="div" marginBottom="lg">
+                        <PieChart title="Interface status" slices={statusSlices} unit="interfaces" showCounts />
+                    </Spacing>
+                )}
                 <Table
                     data={interfaces}
                     columns={columns}

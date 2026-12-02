@@ -6,9 +6,9 @@ These notes explain what each file does and why, in plain words. The app builds 
 
 The app lists Network Device Monitoring (NDM) devices with their vendor, type, IP address, status, and how many interfaces are up, down, or in warning. Clicking a device opens a side panel with that device's interfaces and their status.
 
-Four summary tiles sit above the table: Devices, Healthy, Needs attention, and Interfaces down. A device is healthy when its status is ok and none of its interfaces are down or in warning. The tiles always count exactly the devices the table shows, after every filter and the search.
+Above the table is one line with the device count and how many interfaces are down, then three pie charts: Vendor, Device type, and Location. Each pie shows the four largest groups plus Other, with a legend that lists every slice and its percentage. Hovering a slice or a legend row highlights it and shows its exact count. The pies always count exactly the devices the table shows, after every filter and the search.
 
-A dashboard can control the vendor and device type. When the dashboard has a template variable for one of them, the matching filter shows the dashboard's value, is locked, and says "Set by the dashboard". When the dashboard has no such variable, or the app runs on its own, the filter stays usable. The Health and Location filters and the search box are always local.
+A dashboard can control the vendor and device type. When the dashboard has a template variable for one of them, the matching filter shows the dashboard's value, is locked, and says "Set by the dashboard". When the dashboard has no such variable, or the app runs on its own, the filter stays usable. The Location filter and the search box are always local.
 
 The table shows "Showing 1 to 25 of N", has a search box that matches name, IP, vendor, type, location, and model, a gear menu for showing and hiding columns, sortable headers, and a page size selector.
 
@@ -41,19 +41,31 @@ This hook decides where the vendor and type filters come from. It calls `useData
 
 ### `src/App.tsx`
 
-This is the page. Vendor and type go to the backend. Health, location, and search filter the loaded devices in the browser, in one place, and that one list feeds both the tiles and the table. The table's search box runs in manual mode: it reports what was typed and the app does the filtering, so the tiles stay in sync. The large title is hidden when embedded, because the dashboard widget already has a title. The device name is a button that opens the side panel. React Query caches each vendor and type combination, so switching back to an earlier one is instant.
+This is the page. Vendor and type go to the backend. Location and search filter the loaded devices in the browser, in one place, and that one list feeds both the pies and the table. The table's search box runs in manual mode: it reports what was typed and the app does the filtering, so the pies stay in sync. The large title is hidden when embedded, because the dashboard widget already has a title. The device name is a button that opens the side panel. React Query caches each vendor and type combination, so switching back to an earlier one is instant.
 
-### `src/SummaryTiles.tsx`
+### `src/PieChart.tsx` and `src/pieSlices.ts`
 
-This draws the four tiles with DRUIDS `CalloutValue`. Healthy is green. Needs attention and Interfaces down turn red when above zero.
+DRUIDS has no chart component, so the pies are drawn as plain SVG. `pieSlices.ts` groups values into the four largest plus Other and picks colors. `PieChart.tsx` draws the slices with a small gap between them, the legend, and the hover highlight.
+
+The slice order and colors come from everything the backend returned, before search and location are applied. So searching shrinks a slice but never repaints a vendor in a different color.
+
+The colors are a fixed set checked with a color blindness and contrast validator, separately for light and dark mode. Four colors plus a gray Other is the most that passes in both modes. The app reads the Datadog theme through the `datadogTheme` input to pick the light or dark set.
+
+`@datadog/apps-frontend/visualizations` can render native Datadog widgets, but those get their numbers from Datadog queries. They could not count the exact filtered list the table shows, so they are not used here.
 
 ### `src/InterfacesPanel.tsx`
 
-This is the side panel. It loads interfaces only for the device that was clicked. Loading every interface for every device would take one call per device, and Cisco alone has about 1,400 interfaces in the Demo org.
+This is the side panel that opens when a device name is clicked. It loads interfaces only for that device. Loading every interface for every device would take one call per device, and Cisco alone has about 1,400 interfaces in the Demo org.
+
+The panel shows a pie of interface status above the interface list, with the count and percentage of each status. Status is a state, not an identity, so this pie uses the reserved status colors instead of the vendor and type palette: up is green, warning is yellow, down is red, and off is gray. The slices always go in the order up, warning, down, off. That keeps green and red apart around the circle, which is the order that passes the color blindness check.
+
+### `src/VendorPanel.tsx`
+
+This is the side panel that opens when a vendor is clicked in a row. It loads that vendor's devices with its own backend call, without the page's type filter or search, so it always shows every device type the vendor has. It shows a pie of device types with counts, then a table listing every type, including the small ones the pie folds into Other.
 
 ### `src/status.ts`
 
-This holds the rule for healthy versus needs attention, and maps statuses to DRUIDS colors. Interfaces that are up are green, warning is orange, and down is red. Devices that are ok are green and unreachable devices are red.
+This maps statuses to DRUIDS colors. Interfaces that are up are green, warning is orange, and down is red. Devices that are ok are green and unreachable devices are red.
 
 ### `src/getGreeting.backend.ts`
 

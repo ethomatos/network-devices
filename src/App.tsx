@@ -10,20 +10,17 @@ import { Table, type CellProps, type TableColumn } from '@datadog/druids/table/T
 import { Text } from '@datadog/druids/typography/Text';
 
 import { InterfacesPanel } from './InterfacesPanel';
+import { VendorPanel } from './VendorPanel';
 import { getFilterOptions, getNetworkDevices, type DeviceSummary } from './networkDevices.backend';
-import { deviceStatusLevel, isHealthy, type HealthFilter } from './status';
-import { SummaryTiles } from './SummaryTiles';
+import { PieChart } from './PieChart';
+import { buildSlices, useChartTheme } from './pieSlices';
+import { deviceStatusLevel } from './status';
 import { useDeviceFilters } from './useDeviceFilters';
 
 type Option = { label: string; value: string };
 
 const ALL_OPTION: Option = { label: 'All', value: '' };
 
-const HEALTH_OPTIONS: Option[] = [
-    ALL_OPTION,
-    { label: 'Healthy', value: 'healthy' },
-    { label: 'Needs attention', value: 'attention' },
-];
 
 function toOptions(values: string[]): Option[] {
     return [ALL_OPTION, ...values.map((value) => ({ label: value, value }))];
@@ -74,10 +71,11 @@ function App() {
         setVendor,
         setDeviceType,
     } = useDeviceFilters();
-    const [health, setHealth] = useState<HealthFilter | null>(null);
+    const chartTheme = useChartTheme();
     const [location, setLocation] = useState<string | null>(null);
     const [search, setSearch] = useState('');
     const [selectedDevice, setSelectedDevice] = useState<DeviceSummary | null>(null);
+    const [selectedVendor, setSelectedVendor] = useState<string | null>(null);
 
     const devicesQuery = useQuery({
         queryKey: ['devices', filters.vendors, filters.deviceTypes],
@@ -94,20 +92,61 @@ function App() {
 
     const loadedDevices = useMemo(() => devicesQuery.data?.devices ?? [], [devicesQuery.data]);
 
-    // Health, location and search filter the loaded devices in the browser,
-    // so the summary tiles and the table always show the same devices.
-    // Vendor and type are applied by the backend.
+    // Location and search filter the loaded devices in the browser, so the
+    // pie charts and the table always show the same devices. Vendor and type
+    // are applied by the backend.
     const devices = useMemo(() => {
         const term = search.trim().toLowerCase();
         return loadedDevices.filter(
             (device) =>
-                (health === null || (health === 'healthy') === isHealthy(device)) &&
                 (location === null || device.location === location) &&
                 (term === '' ||
                     [device.name, device.ipAddress, device.vendor, device.deviceType, device.location, device.model]
                         .some((field) => field.toLowerCase().includes(term))),
         );
-    }, [loadedDevices, health, location, search]);
+    }, [loadedDevices, location, search]);
+
+    // Slices are ranked on everything the backend returned, so a search or
+    // location filter shrinks slices without repainting them.
+    const pies = useMemo(
+        () => [
+            {
+                title: 'Vendor',
+                slices: buildSlices(
+                    devices.map((device) => device.vendor),
+                    loadedDevices.map((device) => device.vendor),
+                    chartTheme,
+                    'Unknown',
+                ),
+            },
+            {
+                title: 'Device type',
+                slices: buildSlices(
+                    devices.map((device) => device.deviceType),
+                    loadedDevices.map((device) => device.deviceType),
+                    chartTheme,
+                    'Unknown',
+                ),
+            },
+            {
+                title: 'Location',
+                slices: buildSlices(
+                    devices.map((device) => device.location),
+                    loadedDevices.map((device) => device.location),
+                    chartTheme,
+                    'No location',
+                ),
+            },
+        ],
+        [devices, loadedDevices, chartTheme],
+    );
+
+    const interfacesDown = devices.reduce((sum, device) => sum + device.interfaces.down, 0);
+    const interfacesTotal = devices.reduce(
+        (sum, device) =>
+            sum + device.interfaces.up + device.interfaces.down + device.interfaces.warning + device.interfaces.off,
+        0,
+    );
 
     const locations = useMemo(
         () => [...new Set(loadedDevices.map((device) => device.location).filter(Boolean))].sort(),
@@ -125,7 +164,10 @@ function App() {
                         isBorderless
                         isTitleCased={false}
                         label={row.original.name}
-                        onClick={() => setSelectedDevice(row.original)}
+                        onClick={() => {
+                            setSelectedVendor(null);
+                            setSelectedDevice(row.original);
+                        }}
                     />
                 ),
             },
@@ -139,7 +181,23 @@ function App() {
                     </StatusPill>
                 ),
             },
-            { Header: 'Vendor', accessor: 'vendor' },
+            {
+                Header: 'Vendor',
+                id: 'vendor',
+                accessor: (device) => device.vendor,
+                Cell: ({ row }: CellProps<DeviceSummary, unknown>) =>
+                    row.original.vendor ? (
+                        <Button
+                            isBorderless
+                            isTitleCased={false}
+                            label={row.original.vendor}
+                            onClick={() => {
+                                setSelectedDevice(null);
+                                setSelectedVendor(row.original.vendor);
+                            }}
+                        />
+                    ) : null,
+            },
             { Header: 'Type', accessor: 'deviceType' },
             { Header: 'IP address', accessor: 'ipAddress' },
             { Header: 'Location', accessor: 'location' },
@@ -190,7 +248,20 @@ function App() {
                     </GridItem>
                 )}
                 <GridItem>
-                    <SummaryTiles devices={devices} isLoading={isLoading} />
+                    <Text as="p" size="md" weight="bold" marginBottom="md">
+                        {isLoading
+                            ? 'Loading network devices…'
+                            : `${devices.length} ${devices.length === 1 ? 'device' : 'devices'}. ${interfacesDown} of ${interfacesTotal} interfaces down.`}
+                    </Text>
+                    {!isLoading && (
+                        <Grid columns={3} gap="lg">
+                            {pies.map((pie) => (
+                                <GridItem key={pie.title}>
+                                    <PieChart title={pie.title} slices={pie.slices} />
+                                </GridItem>
+                            ))}
+                        </Grid>
+                    )}
                     {isTruncated && (
                         <Text as="p" size="sm" variant="secondary" marginTop="xs">
                             {`${total} devices match. Showing the first ${loadedDevices.length}.`}
@@ -198,7 +269,7 @@ function App() {
                     )}
                 </GridItem>
                 <GridItem>
-                    <Grid columns={4} gap="md">
+                    <Grid columns={3} gap="md">
                         <GridItem>
                             <FilterSelect
                                 label="Vendor"
@@ -223,14 +294,6 @@ function App() {
                                 value={deviceTypeFromDashboard ? '' : (filters.deviceTypes[0] ?? '')}
                                 onChange={setDeviceType}
                                 lockedNote={deviceTypeFromDashboard ? 'Set by the dashboard' : undefined}
-                            />
-                        </GridItem>
-                        <GridItem>
-                            <FilterSelect
-                                label="Health"
-                                options={HEALTH_OPTIONS}
-                                value={health ?? ''}
-                                onChange={(value) => setHealth(value as HealthFilter | null)}
                             />
                         </GridItem>
                         <GridItem>
@@ -273,6 +336,7 @@ function App() {
                 </GridItem>
             </Grid>
             <InterfacesPanel device={selectedDevice} onClose={() => setSelectedDevice(null)} />
+            <VendorPanel vendor={selectedVendor} onClose={() => setSelectedVendor(null)} />
         </Spacing>
     );
 }
